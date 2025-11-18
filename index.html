@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GIÁM SÁT AN TOÀN ĐÔ THỊ</title>
+
+    <style>
+        body {
+            font-family: "Segoe UI", sans-serif;
+            background: linear-gradient(135deg, #e9f1f9, #ffffff);
+            margin: 0;
+            padding: 40px 0;
+            display: flex;
+            justify-content: center;
+        }
+
+        .container {
+            width: 90%;
+            max-width: 850px;
+            padding: 32px;
+            background: #ffffff;
+            border-radius: 18px;
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.08);
+            text-align: center;
+            animation: fadeIn 0.6s ease;
+        }
+        @keyframes fadeIn {
+            from {opacity: 0; transform: translateY(10px);}
+            to {opacity: 1; transform: translateY(0);}
+        }
+
+        h1 {
+            font-size: 28px;
+            margin-bottom: 25px;
+            color: #0f3d63;
+            font-weight: 700;
+        }
+
+        button {
+            background: #0078ff;
+            color: white;
+            border: none;
+            padding: 14px 28px;
+            font-size: 17px;
+            font-weight: 600;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: 0.25s;
+            box-shadow: 0 4px 12px rgba(0, 120, 255, 0.25);
+        }
+        button:hover {
+            background: #005fcc;
+            transform: scale(1.04);
+        }
+
+        #canvas {
+            margin: 25px auto;
+            display: block;
+            border-radius: 14px;
+            border: 3px solid #d9e3ee;
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.1);
+        }
+
+        #label-container {
+            display: none;
+        }
+
+        /* LOG TRUNG TÂM */
+        #log-box {
+            margin-top: 25px;
+            border-radius: 12px;
+            background: #0c1f3f;
+            padding: 18px;
+            height: 170px;
+            overflow-y: auto;
+            color: #9cd6ff;
+            text-align: left;
+            font-size: 14px;
+            line-height: 1.4;
+            box-shadow: inset 0 0 10px rgba(255,255,255,0.05);
+        }
+
+        footer {
+            margin-top: 25px;
+            font-size: 14px;
+            color: #6d7c8b;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>GIÁM SÁT AN TOÀN ĐÔ THỊ</h1>
+
+    <button onclick="init()">Bắt đầu giám sát</button>
+
+    <canvas id="canvas"></canvas>
+
+    <div id="label-container"></div>
+
+    <h2 style="margin-top:20px; color:#0f3d63;">Nhật ký tín hiệu gửi về trung tâm</h2>
+    <div id="log-box"></div>
+
+    <footer>FallGuard AI System – Developed by Research Group 13</footer>
+
+</div>
+
+<!-- ÂM THANH -->
+<audio id="alert-sound" src="https://actions.google.com/sounds/v1/alarms/alarm_clock.ogg" preload="auto"></audio>
+
+<!-- TF + POSE -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/pose@0.8/dist/teachablemachine-pose.min.js"></script>
+
+
+<script>
+/* GIỮ NGUYÊN TOÀN BỘ CODE AI */
+const URL = "https://teachablemachine.withgoogle.com/models/i_Uj5wKOY/";
+let model, webcam, ctx, labelContainer, maxPredictions;
+
+// Biến toàn cục để tránh phát âm thanh lặp lại
+let isFallen = false;
+let sound;
+
+async function init() {
+    const modelURL = URL + "model.json";
+    const metadataURL = URL + "metadata.json";
+
+    model = await tmPose.load(modelURL, metadataURL);
+    maxPredictions = model.getTotalClasses();
+
+    const webcamWidth = 600;
+    const webcamHeight = 600;
+    const flip = true;
+
+    webcam = new tmPose.Webcam(webcamWidth, webcamHeight, flip);
+    await webcam.setup();
+    await webcam.play();
+    window.requestAnimationFrame(loop);
+
+    const canvas = document.getElementById("canvas");
+    canvas.width = webcamWidth;
+    canvas.height = webcamHeight;
+
+    ctx = canvas.getContext("2d");
+    labelContainer = document.getElementById("label-container");
+    for (let i = 0; i < maxPredictions; i++) {
+        labelContainer.appendChild(document.createElement("div"));
+    }
+
+    sound = document.getElementById("alert-sound");
+}
+
+async function loop(timestamp) {
+    webcam.update();
+    await predict();
+    window.requestAnimationFrame(loop);
+}
+
+/* === DỰ ĐOÁN === */
+async function predict() {
+    const { pose, posenetOutput } = await model.estimatePose(webcam.canvas);
+    const prediction = await model.predict(posenetOutput);
+
+    let bestClass = { className: "", probability: 0 };
+    for (let i = 0; i < maxPredictions; i++) {
+        if (prediction[i].probability > bestClass.probability) {
+            bestClass = prediction[i];
+        }
+    }
+
+    drawPose(pose, bestClass);
+}
+
+/* === VẼ POSE + LOGIC NGÃ === */
+function drawPose(pose, prediction) {
+    if (webcam.canvas) {
+        ctx.drawImage(webcam.canvas, 0, 0);
+
+        if (pose) {
+            const minPartConfidence = 0.5;
+            tmPose.drawKeypoints(pose.keypoints, minPartConfidence, ctx);
+            tmPose.drawSkeleton(pose.keypoints, minPartConfidence, ctx);
+
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            pose.keypoints.forEach(keypoint => {
+                if (keypoint.score > minPartConfidence) {
+                    minX = Math.min(minX, keypoint.position.x);
+                    minY = Math.min(minY, keypoint.position.y);
+                    maxX = Math.max(maxX, keypoint.position.x);
+                    maxY = Math.max(maxY, keypoint.position.y);
+                }
+            });
+
+            const padding = 20;
+            minX -= padding;
+            minY -= padding;
+            maxX += padding;
+            maxY += padding;
+
+            const width = maxX - minX;
+            const height = maxY - minY;
+
+            if (width > 0 && height > 0) {
+                let boxColor = "rgba(0,255,0,0.85)"; // 1. Đặt màu mặc định là XANH (Bình thường)
+
+                // 2. KIỂM TRA ĐIỀU KIỆN "NGÃ"
+                // (Nếu AI nhận diện là "Ngã" VÀ độ tự tin > 70%)
+                if (prediction.className === "Ngã" && prediction.probability > 0.7) {
+                    boxColor = "rgba(255,0,0,0.85)";// 3. Đổi màu khung thành ĐỎ (Cảnh báo)
+                    // 4. PHÁT ÂM THANH (chỉ phát 1 lần)
+                    if (!isFallen) {
+                        sound.play();
+                        isFallen = true;
+                        sound.currentTime = 0;
+                        sound.play();
+                        setTimeout(() => {
+                        sound.pause();
+                        sound.currentTime = 0;
+                    }, 5000);  // 5000 ms = 5 giây
+
+                        // 📡 GỬI TÍN HIỆU VỀ TRUNG TÂM
+                        sendToCenter({
+                            event: "FALL_DETECTED",
+                            accuracy: prediction.probability,
+                            time: new Date().toLocaleTimeString(),
+                            camera: "Camera Khu vực A1"
+                        });
+                    }
+
+                } else {
+                    // Nếu không còn ngã, reset lại trạng thái
+                    isFallen = false;
+                }
+                // 5. Dùng màu đã chọn (XANH hoặc ĐỎ) để VẼ KHUNG
+                ctx.strokeStyle = boxColor;
+                ctx.lineWidth = 4;
+                ctx.strokeRect(minX, minY, width, height);
+
+                // 6. Dùng màu đã chọn để VẼ NỀN NHÃN
+                ctx.fillStyle = boxColor;
+                ctx.fillRect(minX, minY - 28, width, 28);
+
+                ctx.fillStyle = "white";
+                ctx.font = "bold 18px Arial";
+                ctx.fillText(`${prediction.className} • ${(prediction.probability * 100).toFixed(1)}%`, minX + 6, minY - 25);
+            }
+        }
+    }
+}
+
+/* ✅ GỬI TÍN HIỆU VỀ TRUNG TÂM */
+function sendToCenter(data) {
+    const logBox = document.getElementById("log-box");
+
+    const jsonData = JSON.stringify(data, null, 2);
+
+    // LOG RA GIAO DIỆN
+    logBox.innerHTML += `
+        <div>Gửi tín hiệu: <br><pre style="color:#b8e2ff;">${jsonData}</pre></div>
+        <hr style="border:0;border-bottom:1px solid #345;">
+    `;
+    logBox.scrollTop = logBox.scrollHeight;
+
+    // ✅ Giả lập server phản hồi (không cần backend thật)
+    setTimeout(() => {
+        logBox.innerHTML += `<div style="color:#7CFC00">✅ Trung tâm xác nhận đã nhận cảnh báo.</div>`;
+        logBox.scrollTop = logBox.scrollHeight;
+    }, 1200);
+}
+</script>
+
+</body>
+</html>
